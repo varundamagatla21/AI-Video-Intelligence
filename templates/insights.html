@@ -1,0 +1,46 @@
+<style>
+.dash{display:grid;grid-template-columns:1fr 1fr;gap:16px}.dash section{min-width:0}.bar{height:7px;border-radius:6px;background:#edf2f4;margin:4px 0 10px;overflow:hidden}.bar i{display:block;height:100%;background:#048776}.bar .High{background:#cd445b}.bar .Medium{background:#e3a22e}.bar .Info{background:#5684b4}
+#feed:not(:empty){background:#fff4e1;border-left:4px solid #d77825;padding:12px;margin-bottom:14px}
+#messages{max-height:300px;overflow:auto;overflow-wrap:anywhere}#messages article{background:#eef5f6;padding:12px;margin:10px 0;border-radius:10px}#messages a{display:block;font-size:13px;padding:4px 0}
+.examples button{font-size:12px;padding:6px 9px;margin:5px 0}#askbox{margin:12px 0}.clip details{width:100%}.clip summary{color:#006b61;font-size:13px}
+@media(max-width:760px){.dash{grid-template-columns:1fr}}
+</style>
+<div id="feed" role="status"></div>
+<div class="dash">
+<section><small>ANALYTICS · CURRENT FILTERS</small><h2>Incident summary</h2><p>{{ overview }}</p>
+{% for name,n in breakdown %}<div class="row"><small class="grow">{{ name }}</small><b>{{ n }}</b></div><div class="bar"><i style="width:{% widthratio n events|length 100 %}%"></i></div>{% endfor %}
+{% if levels %}<div class="bar" style="display:flex;height:12px">{% for name,n in levels %}<i class="{{ name }}" style="width:{% widthratio n events|length 100 %}%;padding:0;border-radius:0"></i>{% endfor %}</div><div class="row">{% for name,n in levels %}<span class="tag {{ name }}">{{ name }} · {{ n }}</span>{% endfor %}</div>{% endif %}
+</section>
+<section><small>LOCAL ASSISTANT · EVENT SEARCH</small><h2>Ask Vista</h2><p class="muted">Ask about saved events. Select a recording to narrow the answers.</p>
+<form id="askbox">{% csrf_token %}<select name="clip" aria-label="Chat recording" style="width:100%"><option value="">All recordings</option>{% for r in clips %}<option value="{{ r.pk }}" {% if selected == r.pk|stringformat:"s" %}selected{% endif %}>{{ r.name }} · #{{ r.pk }}</option>{% endfor %}</select>
+<div id="messages" aria-live="polite"></div>
+<div class="row" style="margin-top:10px"><input name="q" class="grow" required maxlength="180" placeholder="When did someone enter the zone?"><button class="primary">Ask</button></div></form>
+<div class="examples"><button>What happened?</button> <button>High alerts</button> <button>How many people?</button> <button>Loitering after 5 seconds</button></div>
+</section></div>
+<script>
+(()=>{
+ const form=document.querySelector('#askbox'),messages=document.querySelector('#messages');
+ document.querySelectorAll('.examples button').forEach(b=>b.onclick=()=>{form.elements.q.value=b.textContent;form.requestSubmit()});
+ form.onsubmit=async e=>{
+ e.preventDefault();const data=new FormData(form),article=document.createElement('article'),answer=document.createElement('p');
+ article.textContent=form.elements.clip.selectedOptions[0].textContent+' · '+data.get('q');article.append(answer);messages.append(article);form.elements.q.value='';answer.textContent='Searching…';
+ try{const res=await fetch('/ask/',{method:'POST',body:data});const reply=await res.json();answer.textContent=reply.text;
+ for(const hit of reply.hits){const a=document.createElement('a');a.href=hit.url;a.textContent='▶ '+hit.label;article.append(a)}
+ }catch{answer.textContent='Could not reach Vista. Refresh and try again.'}
+ messages.scrollTop=messages.scrollHeight
+ };
+ let since={{ latest }},running={{ active|yesno:"true,false" }},count=0;
+ const feed=document.getElementById('feed');
+ async function poll(){
+ try{const res=await fetch('/pulse/?since='+since,{cache:'no-store'}),data=await res.json();
+ for(const item of data.alerts){
+ since=item.pk;let line=document.createElement('div');line.textContent=item.level+' · '+item.recording__name+' · '+item.title+' · +'+item.at+'s';feed.prepend(line);if(feed.children.length>6)feed.lastChild.remove();count++}
+ for(const job of data.jobs){running=true;const line=document.getElementById('job'+job.id);if(line)line.textContent=job.status}
+ if(running&&!data.jobs.length){
+ running=false;
+ if(!document.querySelector('dialog[open], details details[open], #messages article')&&!['INPUT','SELECT'].includes(document.activeElement.tagName))return location.reload();
+ const a=document.createElement('a');a.href=location.href;a.textContent='Analysis finished · Refresh results';feed.prepend(a)}
+ }catch{}finally{setTimeout(poll,2200)}
+ }setTimeout(poll,1500)
+})();
+</script>

@@ -1,0 +1,87 @@
+{% extends "base.html" %}{% block content %}
+<style>
+body{background:#091824;color:#e6f1f5}section{background:#102636;border-color:#264456}small,.muted,a{color:#85dacc}.layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(270px,1fr);gap:16px}
+#stage{position:relative;background:black;display:grid;place-items:center}video{display:block;width:100%;max-height:58vh}canvas{position:absolute;pointer-events:none}#stage:fullscreen video{max-height:100vh}
+#seek{padding:0;width:100%;accent-color:#44ddbc}#list{max-height:58vh;overflow:auto}
+.jump{display:block;width:100%;text-align:left;background:#193648;color:white;margin:6px 0;border:1px solid transparent;font-size:14px}.jump:hover,.current{border-color:#54e0bf}
+.controls button,.controls select{background:#203e50;color:white;border:0;padding:7px 10px}#bars{display:flex;height:48px;align-items:end;gap:2px}#bars i{background:#53d6b9;flex:1}
+@media(max-width:780px){.layout{display:block}}
+@media print{header,.controls,#stage,#seek,#status,.hide,#bars{display:none}body,section,.jump,small{color:black;background:white}#list{max-height:none;overflow:visible}.layout{display:block}.jump{break-inside:avoid}}
+</style>
+<a class="hide" href="/?clip={{ clip.pk }}">← Investigations</a>
+<div class="row"><h1 class="grow">{{ clip.name }}</h1><button class="hide" onclick="print()">Print / Save PDF</button></div>
+<p>{{ overview }}</p><div class="layout"><section>
+<div id="stage"><video id="film" playsinline preload="auto"></video><canvas id="overlay"></canvas></div>
+<input type="range" id="seek" min="0" max="{{ clip.seconds }}" step=".01" value="0" aria-label="Video position">
+<div class="row controls"><button id="toggle">▶ Play</button><button id="back">−1s</button><button id="next">+1s</button><select id="rate" aria-label="Speed"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select><small id="clock"></small><button id="boxes">Hide tracks</button><button id="expand">Expand</button></div>
+<p id="status" role="status">Loading local recording…</p>
+<h2>Event activity</h2><div id="bars"></div><small>Start → end · height shows events per time interval</small>
+<p>{{ clip.source }} · {{ clip.seconds|floatformat:2 }} seconds · {{ events|length }} events · {{ clip.tracks|length }} track IDs</p>
+<small>Track IDs may change during the same appearance. Confirm alerts against the recording.</small></section>
+<section><h2>Event timeline</h2><div id="list">{% for e in events %}<button class="jump" data-t="{{ e.at }}"><small>+{{ e.at|floatformat:2 }} s</small> <span class="tag {{ e.level }}">{{ e.level }}</span><br><b>{{ e.title }}</b><br>{{ e.detail }}</button>{% empty %}No events recorded.{% endfor %}</div></section></div>
+{{ clip.tracks|json_script:"points" }}{{ clip.rules.zone|json_script:"zone" }}
+<script>
+const get=id=>document.getElementById(id), v=get('film'), c=get('overlay'), ctx=c.getContext('2d'), seek=get('seek'), msg=get('status');
+const tracks=Object.entries(JSON.parse(get('points').textContent)),zone=JSON.parse(get('zone').textContent);
+let show=true, target=Number(new URLSearchParams(location.search).get('t'))||0;
+const duration=+seek.max, bins=Array(40).fill(0);
+for(const b of document.querySelectorAll('.jump')){
+ const t=+b.dataset.t;
+ bins[Math.min(39,Math.floor(40*t/(duration||1)))]++;
+ b.onclick=()=>{v.pause();target=t;if(v.readyState)v.currentTime=t;document.querySelector('.current')?.classList.remove('current');b.classList.add('current')};
+}
+for(const count of bins){let bar=document.createElement('i');bar.style.height=(2+44*count/Math.max(1,...bins))+'px';bar.title=count+' events';get('bars').append(bar)}
+function point(rows,t){
+ let lo=0,hi=rows.length;
+ while(lo<hi){const m=(lo+hi)>>1;if(rows[m][0]<=t+.0001)lo=m+1;else hi=m}
+ const a=rows[lo-1],b=rows[lo];
+ if(!a||t-a[0]>.31)return null;
+ const r=a.slice();
+ if(b&&b[0]-a[0]<=.31&&b[0]>a[0]){
+  for(const i of [1,2,5,6])if(i<a.length)r[i]+=(b[i]-a[i])*(t-a[0])/(b[0]-a[0]);
+ }
+ return r
+}
+function draw(){
+ const t=v.currentTime,w=c.width,h=c.height;
+ ctx.clearRect(0,0,w,h);seek.value=t;get('clock').textContent=t.toFixed(2)+' / '+duration.toFixed(2)+' s';
+ if(!show)return;
+ const [l,u,r,d]=zone;
+ ctx.strokeStyle='#ff845f';ctx.lineWidth=3;ctx.strokeRect(l*w,u*h,(r-l)*w,(d-u)*h);
+ ctx.font='bold 14px system-ui';
+ for(const [id,rows] of tracks){
+  const data=point(rows,t);if(!data)continue;
+  const [,x,y,label,conf,bw,bh]=data;
+  const color=label==='person'&&x>=l&&x<=r&&y>=u&&y<=d?'#ff987b':'#55f6ce';
+  ctx.fillStyle=ctx.strokeStyle=color;
+  let left=x*w,top=y*h;
+  if(bw&&bh){left-=bw*w/2;top-=bh*h/2;ctx.strokeRect(left,top,bw*w,bh*h)}
+  else{ctx.beginPath();ctx.arc(left,top,6,0,7);ctx.fill()}
+  const name=label+' #'+id+' · '+Math.round(conf*100)+'%',size=ctx.measureText(name).width+12;
+  left=Math.max(0,Math.min(w-size,left));top=Math.max(0,top-22);
+  ctx.fillRect(left,top,size,22);ctx.fillStyle='#071824';ctx.fillText(name,left+6,top+16)
+ }
+}
+function resize(){
+ if(!v.videoWidth)return;
+ const scale=Math.min(v.clientWidth/v.videoWidth,v.clientHeight/v.videoHeight);
+ c.width=Math.round(scale*v.videoWidth);c.height=Math.round(scale*v.videoHeight);draw()
+}
+new ResizeObserver(resize).observe(v);
+v.onloadedmetadata=()=>{v.currentTime=Math.min(target,v.duration);resize();msg.textContent=tracks.some(([,rows])=>rows[0]?.length===5)?'Legacy recording · center markers only. Upload again for boxes.':'Orange rectangle = restricted zone. Click an event to jump to its time.'};
+v.onseeked=draw;v.ontimeupdate=draw;
+v.onplay=()=>{get('toggle').textContent='Pause';function loop(){draw();if(!v.paused)requestAnimationFrame(loop)}loop()};
+v.onpause=()=>get('toggle').textContent='▶ Play';
+get('toggle').onclick=()=>v.paused?v.play().catch(fail):v.pause();
+get('back').onclick=()=>v.currentTime=Math.max(0,v.currentTime-1);
+get('next').onclick=()=>v.currentTime=Math.min(duration,v.currentTime+1);
+seek.oninput=()=>v.currentTime=+seek.value;
+get('rate').onchange=e=>v.playbackRate=+e.target.value;
+get('boxes').onclick=e=>{show=!show;e.target.textContent=show?'Hide tracks':'Show tracks';draw()};
+get('expand').onclick=()=>get('stage').requestFullscreen();
+get('stage').onclick=()=>get('toggle').click();
+function fail(){msg.textContent='Playback unavailable. Check your login or upload a browser-compatible H.264 MP4 or WebM.'}
+v.onerror=fail;
+fetch('/video/{{ clip.pk }}/').then(res=>{if(!res.ok||res.redirected)throw Error();return res.blob()}).then(blob=>v.src=URL.createObjectURL(blob)).catch(fail)
+</script>
+{% endblock %}

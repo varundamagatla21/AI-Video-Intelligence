@@ -1,0 +1,19 @@
+OPTIONAL — For the Windows laptop already running Vista Phase 2
+
+Your current installation already has the playback and Phase 2 features.
+You can keep using it and share the fresh ZIP with your teammates.
+
+To move your existing data to the new folder, use these steps before first launch.
+This method is for the default SQLite configuration.
+
+1. Finish video processing and stop the old server with Ctrl+C.
+2. Keep the old folder intact as a backup.
+3. Open C:\Users\Admin\Downloads\Vista\Vista in File Explorer.
+4. COPY db.sqlite3 and the entire private folder into the extracted
+   AI-Video-Intelligence folder beside manage.py. Merge with the empty private
+   folder. If a database is already present, stop and use a fresh extraction.
+5. Do not copy the old venv, program files or .key. The new app makes a new
+   key. Sign in again with the old username and password.
+6. Check your recordings, evidence and playback before retiring the old folder.
+
+The database contains account and event data. Keep it and private media off GitHub.

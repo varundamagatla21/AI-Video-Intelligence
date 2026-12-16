@@ -1,0 +1,46 @@
+{% extends 'base.html' %}{% block content %}
+<a href="/">← Investigations</a><h1>Live camera</h1>
+<section>{% csrf_token %}<p>Use only with permission. Video frames are analyzed on your local Vista server. This view saves no images or audio.</p>
+<div class="row"><button class="primary" id="start">Start camera</button><button id="stop" disabled>Stop</button><span id="state" role="status">Camera off</span></div>
+<video hidden muted playsinline id="source"></video><canvas id="screenFrame" width="640" height="360" style="display:block;width:min(100%,850px);margin:15px auto;background:#112736;border-radius:12px"></canvas>
+<p class="muted">Sampled frames · center rectangle covers the middle 60% of the image. Alerts appear for people in the rectangle or groups of three or more.</p>
+<div id="notices" aria-live="polite"></div></section>
+<script>
+(()=>{
+const by=id=>document.getElementById(id),v=by('source'),c=by('screenFrame'),ctx=c.getContext('2d'),start=by('start'),stop=by('stop'),state=by('state'),notices=by('notices');
+let run=0,controller;
+function end(text='Camera off'){
+ run++;controller?.abort();v.srcObject?.getTracks().forEach(x=>x.stop());v.srcObject=null;ctx.clearRect(0,0,c.width,c.height);start.disabled=false;stop.disabled=true;state.textContent=text;notices.replaceChildren()
+}
+stop.onclick=()=>end();window.addEventListener('pagehide',()=>end());document.addEventListener('visibilitychange',()=>{if(document.hidden)end()});
+start.onclick=async()=>{
+ const id=++run;start.disabled=true;stop.disabled=false;controller=new AbortController();state.textContent='Waiting for camera permission…';
+ try{
+ const stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480}},audio:false});
+ if(run!==id){stream.getTracks().forEach(x=>x.stop());return}
+ v.srcObject=stream;stream.getVideoTracks()[0].onended=()=>{if(id===run)end('Camera disconnected')};await v.play();
+ if(run!==id)return;
+ const buf=document.createElement('canvas'),w=c.width=buf.width=640,h=c.height=buf.height=Math.min(1024,Math.round(640*v.videoHeight/v.videoWidth));
+ state.textContent='Loading detector…';
+ while(id===run){
+ buf.getContext('2d').drawImage(v,0,0,w,h);
+ const blob=await new Promise(done=>buf.toBlob(done,'image/jpeg',.8));
+ if(id!==run)return;
+ const res=await fetch('/camera/',{method:'POST',headers:{'X-CSRFToken':document.querySelector('[name=csrfmiddlewaretoken]').value,'Content-Type':'image/jpeg'},body:blob,signal:controller.signal});
+ if(!res.ok)throw Error('Analysis unavailable');
+ const {boxes}=await res.json();if(id!==run)return;
+ ctx.drawImage(buf,0,0);ctx.lineWidth=2;ctx.strokeStyle='#ff8755';ctx.strokeRect(.2*w,.2*h,.6*w,.6*h);let people=0,inside=0;
+ for(const [a,b,d,e,label,conf] of boxes){
+ const hit=label==='person'&&(a+d)/2>=.2&&(a+d)/2<=.8&&(b+e)/2>=.2&&(b+e)/2<=.8;
+ if(label==='person')people++;if(hit)inside++;
+ ctx.fillStyle=ctx.strokeStyle=hit?'#ff9363':'#4ffbd6';ctx.strokeRect(a*w,b*h,(d-a)*w,(e-b)*h);
+ ctx.font='bold 15px system-ui';ctx.fillText(label+' '+Math.round(conf*100)+'%',a*w,Math.max(16,b*h-4))}
+ const text=[inside?inside+' inside restricted zone':'',people>=3?'Crowd detected':''].filter(Boolean).join(' · ')||'No current alerts';
+ if(notices.textContent!==text)notices.textContent=text;
+ notices.style.color=inside?'#b32034':'#007668';state.textContent='Live · '+people+' people · '+new Date().toLocaleTimeString();
+ await new Promise(r=>setTimeout(r,100))
+ }
+ }catch(err){if(id===run)end('Camera stopped · '+err.message)}
+}
+})();
+</script>{% endblock %}
